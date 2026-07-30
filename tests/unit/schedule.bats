@@ -50,3 +50,47 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "0 1 2 3" ]
 }
+
+@test "_cron_parse splits a 5-field expression" {
+  run _cron_parse "*/5 * * * *"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "*/5" ]
+  [ "${lines[1]}" = "*" ]
+  [ "${lines[2]}" = "*" ]
+  [ "${lines[3]}" = "*" ]
+  [ "${lines[4]}" = "*" ]
+}
+
+@test "_cron_parse rejects wrong field count" {
+  run _cron_parse "*/5 * *"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"expected 5 fields"* ]]
+}
+
+@test "_every_to_cron converts minutes" {
+  run _every_to_cron "5m"
+  [ "$status" -eq 0 ]
+  [ "$output" = "*/5 * * * *" ]
+}
+
+@test "_every_to_cron converts hours" {
+  run _every_to_cron "3h"
+  [ "$status" -eq 0 ]
+  [ "$output" = "0 */3 * * *" ]
+}
+
+@test "_every_to_cron rejects bad unit" {
+  run _every_to_cron "5d"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid --every value"* ]]
+}
+
+@test "_every_to_cron rejects out-of-range minutes" {
+  run _every_to_cron "90m"
+  [ "$status" -eq 1 ]
+}
+
+@test "_every_to_cron rejects out-of-range hours" {
+  run _every_to_cron "30h"
+  [ "$status" -eq 1 ]
+}
