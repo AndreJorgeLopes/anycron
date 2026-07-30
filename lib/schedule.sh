@@ -80,3 +80,67 @@ _every_to_cron() {
     echo "0 */${n} * * *"
   fi
 }
+
+# _cartesian_dicts <key1> <key2> ... -- <"values1"> <"values2"> ...
+# Emits one "<dict>...</dict>" per combination across the given key/value-set pairs.
+_cartesian_dicts() {
+  local -a keys=()
+  while [[ "$1" != "--" ]]; do keys+=("$1"); shift; done
+  shift
+  local -a valuesets=("$@")
+
+  local -a combos=("")
+  local idx
+  for idx in "${!keys[@]}"; do
+    local key="${keys[$idx]}"
+    local -a vals
+    read -ra vals <<< "${valuesets[$idx]}"
+    local -a new_combos=()
+    local combo v
+    for combo in "${combos[@]}"; do
+      for v in "${vals[@]}"; do
+        new_combos+=("${combo}<key>${key}</key><integer>${v}</integer>")
+      done
+    done
+    combos=("${new_combos[@]}")
+  done
+
+  local c
+  for c in "${combos[@]}"; do
+    echo "<dict>${c}</dict>"
+  done
+}
+
+# _launchd_calendar_dicts <minute> <hour> <dom> <month> <dow>
+# Translates a 5-field cron expression into launchd StartCalendarInterval dict lines.
+# ALL FIVE fields participate — a wildcard field is omitted (matches any), a concrete
+# field expands into the cartesian product. Dropping any concrete field silently changes
+# the schedule (e.g. dropping a weekday range turns "weekdays at 9am" into "every day at
+# 9am"), so every non-wildcard field must contribute a key.
+_launchd_calendar_dicts() {
+  local minute="$1" hour="$2" dom="$3" month="$4" dow="$5"
+  local -a keys=() valuesets=()
+
+  if ! _cron_field_is_wildcard "$minute"; then
+    keys+=("Minute"); valuesets+=("$(_cron_field_values "$minute" 0 59)")
+  fi
+  if ! _cron_field_is_wildcard "$hour"; then
+    keys+=("Hour"); valuesets+=("$(_cron_field_values "$hour" 0 23)")
+  fi
+  if ! _cron_field_is_wildcard "$dom"; then
+    keys+=("Day"); valuesets+=("$(_cron_field_values "$dom" 1 31)")
+  fi
+  if ! _cron_field_is_wildcard "$month"; then
+    keys+=("Month"); valuesets+=("$(_cron_field_values "$month" 1 12)")
+  fi
+  if ! _cron_field_is_wildcard "$dow"; then
+    keys+=("Weekday"); valuesets+=("$(_cron_field_values "$dow" 0 7)")
+  fi
+
+  if [[ "${#keys[@]}" -eq 0 ]]; then
+    echo "<dict></dict>"
+    return 0
+  fi
+
+  _cartesian_dicts "${keys[@]}" -- "${valuesets[@]}"
+}

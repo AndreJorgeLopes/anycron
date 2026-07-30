@@ -94,3 +94,29 @@ teardown() {
   run _every_to_cron "30h"
   [ "$status" -eq 1 ]
 }
+
+@test "_launchd_calendar_dicts every-5-minutes produces 12 minute-only dicts" {
+  run _launchd_calendar_dicts "*/5" "*" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 12 ]
+  [ "${lines[0]}" = "<dict><key>Minute</key><integer>0</integer></dict>" ]
+  [ "${lines[1]}" = "<dict><key>Minute</key><integer>5</integer></dict>" ]
+  [ "${lines[11]}" = "<dict><key>Minute</key><integer>55</integer></dict>" ]
+}
+
+@test "_launchd_calendar_dicts weekdays-at-9am keeps Weekday key (regression for silent-drop bug)" {
+  run _launchd_calendar_dicts "0" "9" "*" "*" "1-5"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 5 ]
+  [[ "${lines[0]}" == *"<key>Minute</key><integer>0</integer>"* ]]
+  [[ "${lines[0]}" == *"<key>Hour</key><integer>9</integer>"* ]]
+  [[ "${lines[0]}" == *"<key>Weekday</key><integer>1</integer>"* ]]
+  [[ "${lines[4]}" == *"<key>Weekday</key><integer>5</integer>"* ]]
+}
+
+@test "_launchd_calendar_dicts all-wildcard produces one empty dict" {
+  run _launchd_calendar_dicts "*" "*" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [ "${lines[0]}" = "<dict></dict>" ]
+}
