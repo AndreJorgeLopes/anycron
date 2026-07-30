@@ -138,3 +138,39 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "*-*-* 14:30:00" ]
 }
+
+@test "_cron_line passes fields through unchanged (crontab native format)" {
+  run _cron_line "*/5" "*" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "$output" = "*/5 * * * *" ]
+}
+
+@test "_schtasks_schedule_flags every-N-minutes" {
+  run _schtasks_schedule_flags "*/5" "*" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/sc minute /mo 5" ]
+}
+
+@test "_schtasks_schedule_flags every-N-hours" {
+  run _schtasks_schedule_flags "0" "*/3" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/sc hourly /mo 3" ]
+}
+
+@test "_schtasks_schedule_flags daily HH:MM" {
+  run _schtasks_schedule_flags "30" "14" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/sc daily /st 14:30" ]
+}
+
+@test "_schtasks_schedule_flags weekly DOW HH:MM" {
+  run _schtasks_schedule_flags "0" "9" "*" "*" "1"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/sc weekly /d MON /st 09:00" ]
+}
+
+@test "_schtasks_schedule_flags rejects untranslatable weekday range" {
+  run _schtasks_schedule_flags "0" "9" "*" "*" "1-5"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not translatable to schtasks"* ]]
+}

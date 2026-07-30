@@ -207,3 +207,46 @@ _systemd_oncalendar() {
     echo "${sys_dow} *-${sys_month}-${sys_dom} ${sys_hour}:${sys_min}:00"
   fi
 }
+
+# _cron_line <minute> <hour> <dom> <month> <dow>
+# The 5-field cron expression IS crontab's native format — no translation.
+_cron_line() {
+  echo "$1 $2 $3 $4 $5"
+}
+
+# _schtasks_schedule_flags <minute> <hour> <dom> <month> <dow>
+# Translates a 5-field cron expression into schtasks flags, restricted to the shapes
+# schtasks can express natively: every-N-minutes, every-N-hours, daily HH:MM, and
+# weekly-on-one-day HH:MM. Anything else is a translation error, not a silent
+# approximation.
+_schtasks_schedule_flags() {
+  local minute="$1" hour="$2" dom="$3" month="$4" dow="$5"
+
+  if [[ "$dom" == "*" && "$month" == "*" ]]; then
+    if [[ "$minute" == \*/* && "$hour" == "*" && "$dow" == "*" ]]; then
+      echo "/sc minute /mo ${minute#*/}"
+      return 0
+    fi
+    if [[ "$minute" == "0" && "$hour" == \*/* && "$dow" == "*" ]]; then
+      echo "/sc hourly /mo ${hour#*/}"
+      return 0
+    fi
+    if [[ "$minute" =~ ^[0-9]+$ && "$hour" =~ ^[0-9]+$ ]]; then
+      local hh mm
+      hh="$(printf '%02d' "$hour")"
+      mm="$(printf '%02d' "$minute")"
+      if [[ "$dow" == "*" ]]; then
+        echo "/sc daily /st ${hh}:${mm}"
+        return 0
+      fi
+      if [[ "$dow" =~ ^[0-9]+$ ]]; then
+        local -a names=(SUN MON TUE WED THU FRI SAT SUN)
+        echo "/sc weekly /d ${names[$dow]} /st ${hh}:${mm}"
+        return 0
+      fi
+    fi
+  fi
+
+  echo "cron expression not translatable to schtasks; supported: every-N-minutes, every-N-hours, daily HH:MM, weekly DOW HH:MM" >&2
+  return 1
+}
