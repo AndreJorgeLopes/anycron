@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# bin/anycron — arg parsing, backend dispatch, _run-job
+set -euo pipefail
+
+# Resolve this script's real location, following symlinks (the installed binary at
+# ~/.local/bin/anycron is a symlink into ~/.local/share/anycron/bin/anycron — without
+# resolving it, ANYCRON_ROOT would be computed relative to ~/.local/bin instead of the
+# actual install directory, and `source "${ANYCRON_ROOT}/lib/..."` would fail).
+_self="${BASH_SOURCE[0]}"
+while [[ -L "$_self" ]]; do
+  _self_dir="$(cd -P "$(dirname "$_self")" && pwd)"
+  _self="$(readlink "$_self")"
+  [[ "$_self" != /* ]] && _self="${_self_dir}/${_self}"
+done
+ANYCRON_ROOT="$(cd -P "$(dirname "$_self")/.." && pwd)"
+
+source "${ANYCRON_ROOT}/lib/util.sh"
+source "${ANYCRON_ROOT}/lib/registry.sh"
+source "${ANYCRON_ROOT}/lib/schedule.sh"
+
+# Guard with an existence check rather than `source ... 2>/dev/null || true`: under
+# `set -e`, bash treats `source` of a missing file as a special-builtin failure that
+# some bash versions (confirmed on macOS's stock 3.2.57) exit on immediately, bypassing
+# the `||` guard entirely. Checking existence first sidesteps the quirk rather than
+# relying on catching it.
+for _backend_lib in backend_launchd backend_systemd backend_cron backend_schtasks; do
+  [[ -f "${ANYCRON_ROOT}/lib/${_backend_lib}.sh" ]] && source "${ANYCRON_ROOT}/lib/${_backend_lib}.sh"
+done
+unset _backend_lib
+
+# _select_backend
+# Prints one of: launchd | systemd | cron | schtasks
+_select_backend() {
+  case "$(uname -s)" in
+    Darwin) echo "launchd"; return 0 ;;
+    Linux)
+      if grep -qi microsoft /proc/version 2>/dev/null; then
+        echo "schtasks"; return 0
+      fi
+      if command -v systemctl >/dev/null 2>&1 \
+         && { [[ "$(systemctl --user is-system-running 2>/dev/null)" == "running" ]] \
+           || [[ "$(systemctl --user is-system-running 2>/dev/null)" == "degraded" ]]; }; then
+        echo "systemd"; return 0
+      fi
+      echo "cron"; return 0
+      ;;
+    MINGW*|MSYS*|CYGWIN*) echo "schtasks"; return 0 ;;
+    *) echo "cron"; return 0 ;;
+  esac
+}
+
+_validate_name() {
+  [[ "$1" =~ ^[a-zA-Z0-9_-]+$ ]]
+}
+
+_run_job() {
+  local name="$1"
+  local command working_dir path_fallback
+  command="$(_registry_get_command "$name")" || { echo "unknown job: $name" >&2; return 1; }
+  working_dir="$(_registry_get_field "$name" "working_directory")"
+  path_fallback="$(_registry_get_field "$name" "path_fallback")"
+
+  local log_path; log_path="$(_anycron_log_path "$name")"
+  mkdir -p "$(dirname "$log_path")"
+
+  export PATH="$path_fallback"
+  cd "${working_dir:-$HOME}"
+  eval "$command" >>"$log_path" 2>&1
+}
+
+_cmd_add() {
+  local name="$1"; shift
+  local every="" cron="" command=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --every) every="$2"; shift 2 ;;
+      --cron) cron="$2"; shift 2 ;;
+      --command) command="$2"; shift 2 ;;
+      *) echo "unknown option: $1" >&2; return 1 ;;
+    esac
+  done
+
+  if ! _validate_name "$name"; then
+    echo "invalid job name: $name (must match [a-zA-Z0-9_-]+)" >&2
+    return 1
+  fi
+  if [[ -n "$every" && -n "$cron" ]]; then
+    echo "--every and --cron are mutually exclusive" >&2
+    return 1
+  fi
+  if [[ -z "$every" && -z "$cron" ]]; then
+    echo "anycron add requires --every or --cron" >&2
+    return 1
+  fi
+  if [[ -z "$command" ]]; then
+    echo "anycron add requires --command" >&2
+    return 1
+  fi
+
+  local schedule_type schedule_raw cron_expr
+  if [[ -n "$every" ]]; then
+    schedule_type="every"; schedule_raw="$every"
+    cron_expr="$(_every_to_cron "$every")" || return 1
+  else
+    schedule_type="cron"; schedule_raw="$cron"
+    _cron_parse "$cron" >/dev/null || return 1
+    cron_expr="$cron"
+  fi
+
+  local backend; backend="$(_select_backend)"
+  local launcher; launcher="$(_anycron_launcher_path)"
+  local native_id="com.anycron.${name}"
+  case "$backend" in
+    systemd|cron) native_id="anycron-${name}" ;;
+    schtasks) native_id="anycron_${name}" ;;
+  esac
+
+  "_backend_${backend}_install" "$name" "$cron_expr" "$launcher" "$native_id" || return 1
+
+  local created_at; created_at="${ANYCRON_NOW:-$(date -u '+%Y-%m-%dT%H:%M:%SZ')}"
+  _registry_add "$name" "$command" "$(pwd)" "$schedule_type" "$schedule_raw" \
+    "$backend" "$native_id" "$(_anycron_path_fallback)" "$created_at"
+
+  echo "added ${name} (${backend})"
+}
+
+_cmd_remove() {
+  local name="$1"
+  if ! _registry_exists "$name"; then
+    echo "no such job: $name" >&2
+    return 1
+  fi
+  local backend native_id
+  backend="$(_registry_get_field "$name" "backend")"
+  native_id="$(_registry_get_field "$name" "native_id")"
+  "_backend_${backend}_remove" "$name" "$native_id" || true
+  _registry_remove "$name"
+  echo "removed ${name}"
+}
+
+_cmd_list() {
+  _registry_list
+}
+
+_cmd_status() {
+  local name="$1"
+  if ! _registry_exists "$name"; then
+    echo "no such job: $name" >&2
+    return 1
+  fi
+  echo "name: $name"
+  local field
+  for field in working_directory schedule_type schedule_raw backend native_id created_at; do
+    echo "${field}: $(_registry_get_field "$name" "$field")"
+  done
+
+  local backend native_id
+  backend="$(_registry_get_field "$name" "backend")"
+  native_id="$(_registry_get_field "$name" "native_id")"
+  if "_backend_${backend}_status" "$name" "$native_id"; then
+    :
+  else
+    echo "orphaned: OS-side job missing — run \`anycron remove ${name}\` to clean up"
+  fi
+}
+
+main() {
+  local subcmd="${1:-}"; shift || true
+  case "$subcmd" in
+    add) _cmd_add "$@" ;;
+    remove) _cmd_remove "$@" ;;
+    list) _cmd_list "$@" ;;
+    status) _cmd_status "$@" ;;
+    _run-job) _run_job "$@" ;;
+    *) echo "usage: anycron <add|remove|list|status> ..." >&2; return 1 ;;
+  esac
+}
+
+main "$@"
