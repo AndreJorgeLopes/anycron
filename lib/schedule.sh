@@ -144,3 +144,66 @@ _launchd_calendar_dicts() {
 
   _cartesian_dicts "${keys[@]}" -- "${valuesets[@]}"
 }
+
+# _cron_field_to_systemd <field>
+# Converts one cron field (minute/hour/dom/month) to systemd calendar syntax.
+# Cron "-" ranges become systemd ".."; cron "*/N" becomes systemd "0/N" (v1 only
+# translates "*/N", not "a-b/N").
+_cron_field_to_systemd() {
+  local field="$1"
+  case "$field" in
+    "*") echo "*" ;;
+    "*"/*)
+      local step="${field#*/}"
+      echo "0/${step}"
+      ;;
+    *-*) echo "${field/-/..}" ;;
+    *) echo "$field" ;;
+  esac
+}
+
+# _cron_dow_to_systemd <dow-field>
+# Converts cron's numeric 0-7 (0 and 7 both Sunday) day-of-week field into systemd's
+# named-weekday syntax (Mon..Fri, Mon,Wed,Fri, etc) — systemd OnCalendar has no numeric
+# weekday form.
+_cron_dow_to_systemd() {
+  local field="$1"
+  if [[ "$field" == "*" ]]; then echo "*"; return 0; fi
+
+  local -a names=(Sun Mon Tue Wed Thu Fri Sat Sun)
+  local -a parts out=()
+  IFS=',' read -ra parts <<< "$field"
+  local part
+  for part in "${parts[@]}"; do
+    if [[ "$part" == *-* ]]; then
+      local a="${part%-*}" b="${part#*-}"
+      out+=("${names[$a]}..${names[$b]}")
+    else
+      out+=("${names[$part]}")
+    fi
+  done
+  local IFS=','
+  echo "${out[*]}"
+}
+
+# _systemd_oncalendar <minute> <hour> <dom> <month> <dow>
+# Translates a 5-field cron expression into one systemd OnCalendar= value. systemd
+# parses its own calendar syntax natively (unlike launchd, no cartesian expansion is
+# needed here); Persistent=true is set separately in the unit file by the systemd
+# backend, not here.
+_systemd_oncalendar() {
+  local minute="$1" hour="$2" dom="$3" month="$4" dow="$5"
+  local sys_min sys_hour sys_dom sys_month sys_dow
+
+  sys_min="$(_cron_field_to_systemd "$minute")"
+  sys_hour="$(_cron_field_to_systemd "$hour")"
+  sys_dom="$(_cron_field_to_systemd "$dom")"
+  sys_month="$(_cron_field_to_systemd "$month")"
+  sys_dow="$(_cron_dow_to_systemd "$dow")"
+
+  if [[ "$sys_dow" == "*" ]]; then
+    echo "*-${sys_month}-${sys_dom} ${sys_hour}:${sys_min}:00"
+  else
+    echo "${sys_dow} *-${sys_month}-${sys_dom} ${sys_hour}:${sys_min}:00"
+  fi
+}

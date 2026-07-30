@@ -120,3 +120,21 @@ teardown() {
   [ "${#lines[@]}" -eq 1 ]
   [ "${lines[0]}" = "<dict></dict>" ]
 }
+
+@test "_systemd_oncalendar every-5-minutes" {
+  run _systemd_oncalendar "*/5" "*" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "$output" = "*-*-* *:0/5:00" ]
+}
+
+@test "_systemd_oncalendar weekdays at 9am" {
+  run _systemd_oncalendar "0" "9" "*" "*" "1-5"
+  [ "$status" -eq 0 ]
+  [ "$output" = "Mon..Fri *-*-* 9:0:00" ]
+}
+
+@test "_systemd_oncalendar daily at fixed time, no weekday" {
+  run _systemd_oncalendar "30" "14" "*" "*" "*"
+  [ "$status" -eq 0 ]
+  [ "$output" = "*-*-* 14:30:00" ]
+}
