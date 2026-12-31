@@ -133,13 +133,28 @@ _cmd_remove() {
   local backend native_id
   backend="$(_registry_get_field "$name" "backend")"
   native_id="$(_registry_get_field "$name" "native_id")"
-  "_backend_${backend}_remove" "$name" "$native_id" || true
+  "_backend_${backend}_remove" "$name" "$native_id" || return 1
   _registry_remove "$name"
   echo "removed ${name}"
 }
 
 _cmd_list() {
-  _registry_list
+  local names
+  names="$(_registry_list)"
+  if [[ -z "$names" ]]; then
+    echo "no jobs"
+    return 0
+  fi
+  printf '%-20s %-24s %-8s %s\n' "NAME" "SCHEDULE" "BACKEND" "CREATED"
+  local name schedule_type schedule_raw backend created
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    schedule_type="$(_registry_get_field "$name" "schedule_type" 2>/dev/null || true)"
+    schedule_raw="$(_registry_get_field "$name" "schedule_raw" 2>/dev/null || true)"
+    backend="$(_registry_get_field "$name" "backend" 2>/dev/null || true)"
+    created="$(_registry_get_field "$name" "created_at" 2>/dev/null || true)"
+    printf '%-20s %-24s %-8s %s\n' "$name" "${schedule_type} ${schedule_raw}" "$backend" "$created"
+  done <<< "$names"
 }
 
 _cmd_status() {
@@ -154,11 +169,11 @@ _cmd_status() {
     echo "${field}: $(_registry_get_field "$name" "$field")"
   done
 
-  local backend native_id
+  local backend native_id state
   backend="$(_registry_get_field "$name" "backend")"
   native_id="$(_registry_get_field "$name" "native_id")"
-  if "_backend_${backend}_status" "$name" "$native_id"; then
-    :
+  if state="$("_backend_${backend}_status" "$name" "$native_id" 2>&1)"; then
+    echo "backend_state: ${state}"
   else
     echo "orphaned: OS-side job missing — run \`anycron remove ${name}\` to clean up"
   fi
