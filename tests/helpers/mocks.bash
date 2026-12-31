@@ -22,5 +22,5 @@ assert_mock_called_with() {
   local cmd="$1" expected="$2"
   local args_file="${BATS_TEST_TMPDIR}/${cmd}.args"
   [ -f "$args_file" ]
-  grep -qF "$expected" "$args_file"
+  grep -qF -- "$expected" "$args_file"
 }
